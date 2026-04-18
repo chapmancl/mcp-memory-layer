@@ -1,0 +1,34 @@
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Compiled binaries
+gomcp_memonly
+gomcp
+mcp-memory
+*.exe
+
+# Build output
+dist/
+bin/
+
+# OS
+.DS_Store
+.DS_Store?
+__MACOSX
+._*
+.AppleDouble
+.LSOverride
+.Spotlight-V100
+.Trashes
+.fseventsd
+.AppleDB
+.AppleDesktop
+Thumbs.db
+
+# Editor
+.vscode/settings.json
+.idea/
+*.swp
+*.swo

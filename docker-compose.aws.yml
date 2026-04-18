@@ -1,0 +1,29 @@
+services:
+  gomongomcp:
+    build:
+      context: .
+      dockerfile: Dockerfile.aws
+    image: mcp-memory-aws
+    container_name: go-mongo-mcp-aws
+    user: root
+    ports:
+      - "8000:8000"
+    environment:
+      - IS_LOCAL=false
+      - MONGO_CREDS=${MONGO_CREDS}
+      - AWS_REGION=${AWS_REGION:-us-east-2}
+      - SERVER_PORT=8000
+      - EMBED_PROVIDER=${EMBED_PROVIDER:-voyageai}
+      - VOYAGEAI_QUERY_MODEL=${VOYAGEAI_QUERY_MODEL:-voyage-4-lite}
+      - VOYAGEAI_DOC_MODEL=${VOYAGEAI_DOC_MODEL:-voyage-4}
+      - VOYAGEAI_DIMS=${VOYAGEAI_DIMS:-1024}
+      - AUTO_CREATE_INDEXES=${AUTO_CREATE_INDEXES:-false}
+    volumes:
+      - ~/.aws:/root/.aws:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

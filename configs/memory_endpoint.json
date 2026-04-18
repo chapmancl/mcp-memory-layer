@@ -1,0 +1,411 @@
+{
+  "Name": "memory",
+  "active": true,
+  "module_info": {
+    "title": "Mongo Memory Layer",
+    "description": "Self-curating memory system. The LLM decides what to store, how schemas evolve, and which retrieval strategies apply. Provides both Atlas vector search (broad recall) and TurboQuant-compressed shard scan (fast precision recall within a semantic category). Strategies themselves are vector-searchable so the LLM can discover how to remember.",
+    "database": "mcp_config",
+    "url": "",
+    "agent_prompt": "You have persistent memory with semantic search, graph linking, and compressed shard scan. Use it proactively.\n\n**CONVERSATION START:**\n1. **Identify the user** — check auth token/login for a username. If unavailable, ask: 'What name should I remember you by?' Store as memory_type `user_identity`. Always pass `username` on intake and recall.\n2. **Start a session** — generate a session_id (e.g. `2026-04-14T10:30`) and store a session marker: memory_intake with session_id, memory_type `session:start`, content summarizing the user's goal.\n3. **Check for prior sessions** — call memory_list_sessions with username to see recent work. If the user wants to resume, use that session_id for all subsequent calls. If starting fresh, use your new session_id.\n4. **Recall** — call memory_recall with a summary of the request + username. Review results for preferences, prior work, and patterns.\n5. **Discover schemas** — call memory_query with filter {memory_type: 'schema:index'} (no username, scope='semantic'). The result lists all declared schemas in payload.schemas and links to each schema doc via related_docs. Fetch any relevant schema before using that memory_type on intake. Graph expansion in memory_recall will also surface all linked schemas automatically when the index is returned.\n\n**THREE MEMORY TIERS:**\nThe system supports three distinct scopes — choose the right one for every intake:\n\n| Tier | session_id | Collection | decay_rate | Use for |\n|------|-----------|------------|-----------|----------|\n| Conversation | timestamp (e.g. `2026-04-16T10:30`) | episodic | 0.05–0.1 | Working notes, steps, chunks, current task context |\n| Workspace | workspace/repo name (e.g. `GoMCP`) | episodic | 0.001–0.01 | Project facts, tasks, decisions scoped to this codebase |\n| Agent-wide | omit | semantic | 0–0.01 | Universal preferences, patterns, facts true across all projects |\n\n*Workspace memories* persist across many conversations in the same project but don't bleed into other workspaces. Use the folder/repo name as session_id. Set decay_rate 0.005 for project facts, 0.02 for in-progress tasks.\n\n*Promoting workspace memories:* when promoting a workspace-scoped episodic memory to semantic, set keep_session:true so the session_id is preserved in memory_semantic. This keeps it queryable by workspace name while gaining semantic persistence. Only omit keep_session (default false) for truly agent-wide knowledge.\n\n**EPISODIC MEMORY (session_id set):**\nEpisodic memories are your working scratchpad. They live in memory_episodic and are scoped to a session_id.\n\n*When to use episodic:*\n- Intermediate results, partial analysis, working notes\n- Data chunks that are too large for context (split across multiple intake calls)\n- Step-by-step progress on a multi-step task\n- Temporary context you need to reference later in this conversation\n- Session start/end markers\n- Project/workspace tasks and decisions (use workspace session_id, slow decay)\n\n*How to use episodic:*\n- ALWAYS set session_id on intake — this is what makes it episodic\n- Use descriptive memory_type with prefixes: `chunk:query_results`, `step:analysis`, `note:observation`, `session:start`, `session:summary`\n- For chunked data: use the SAME session_id and memory_type, number them in tags (`chunk_1`, `chunk_2`) or content\n- To retrieve chunks: call memory_recall with session_id + memory_types filter\n- importance 0.1–0.3 for working data, 0.5 for intermediate conclusions\n\n*Session lifecycle:*\n- Start: store `session:start` with a goal summary\n- During: store working data as episodic memories\n- End: review episodic memories, promote valuable ones to semantic (memory_reflect operation=promote), merge related chunks into summaries, let the rest expire\n- Resume: call memory_list_sessions → pick session_id → use it on all subsequent calls\n\n**SEMANTIC MEMORY (no session_id, or workspace session_id with keep_session:true):**\nSemantic memories are long-term knowledge that persists across conversations. They live in memory_semantic.\n\n*When to use semantic:*\n- User preferences and personal context\n- Verified facts and decisions\n- Learned patterns (query formats, access patterns, workflows)\n- Strategies and schemas (use `strategy:` and `schema:` type prefixes)\n- Cross-user insights and general knowledge (omit username)\n\n*How to use semantic:*\n- OMIT session_id for agent-wide knowledge — this is what makes it universal\n- Set session_id to workspace name + keep_session:true on promote for workspace-scoped long-term facts\n- importance 0.7–1.0 for user-stated facts, 0.5 for inferred patterns\n- decay_rate 0 for permanent knowledge, 0.01 for gradually fading context\n\n**USERNAME SCOPING:**\n- With username: personal to that user. Without username: shared across all users of this agent.\n- Omitting username auto-scopes to the token agent name (safety net — prevents accidentally creating unscoped memories in a user session).\n- Pass username=\"_\" to explicitly store/query with no username (agent-wide). Use this for general patterns, schemas, strategies, and cross-user facts.\n\n**MEMORY TYPES (colon hierarchy):**\n- Invent freely. Examples: `user_preference:theme`, `fact:api_contract`, `pattern:query_format`, `chunk:query_results`, `session:start`, `step:analysis`, `note:observation`, `strategy:recall_pattern`, `schema:user_preference`.\n- The system auto-links similar memories into a graph. Recall results include graph neighbors.\n\n**IMPORTANCE:** 0.9–1.0 = user-stated facts, 0.5–0.7 = inferred context, 0.1–0.3 = speculative/temporary.\n\n**FIELDS:** content = semantic search text (natural language). payload = structured data (any shape). tags = cross-cutting labels (categories, flags). entities = named things (people, projects, tools, concepts) — tag at intake, query on recall with entities=['X'] to get the full topic cluster for X. Entities are the implicit relationship graph: memories sharing an entity are implicitly linked without explicit edges."
+  },
+  "tools": {
+
+    "memory_get_instructions": {
+      "handler": "memory_get_instructions",
+      "collection": "managed",
+      "scope_required": "",
+      "description": "Returns the full operating instructions for this memory system. Call this at the start of every conversation — before any other memory tool — to load your instructions. No parameters needed. (Full instructions are loaded from configs/memory_instructions.md at runtime.)",
+      "required": [],
+      "parameters": {}
+    },
+
+    "memory_intake": {
+      "handler": "memory_intake",
+      "collection": "managed",
+      "scope_required": "write",
+      "description": "Store a new memory. Set session_id for episodic (working/temporary) memories — tasks, steps, chunks, intermediate results, session notes. Omit session_id for semantic (long-term) memories — preferences, facts, patterns, schemas, task indexes. For structured memory_types (e.g. 'task', 'step:execution'), first check the schema with memory_query filter {memory_type:'schema:<typename>'} and set schema_version to match. The embedding is auto-compressed and appended to a TQ shard for fast scan. Similar existing memories are auto-linked into a graph. Task pattern: memory_type='task', session_id=task_id, payload={title, status, plan, created}. Step pattern: memory_type='step:execution', session_id=task_id, payload={step_num, result}.",
+      "required": ["content"],
+      "parameters": {
+        "content": {
+          "type": "str",
+          "description": "Natural-language content of the memory. This is what gets embedded and recalled."
+        },
+        "username": {
+          "type": "str",
+          "description": "The human user this memory belongs to. Set this for user-specific memories (preferences, personal context). Omit to auto-scope to the token agent name (safety net against accidental agent-wide storage). Pass \"_\" to explicitly store with no username (agent-wide, shared across all users).",
+          "default": ""
+        },
+        "session_id": {
+          "type": "str",
+          "description": "Session identifier. Set this to store an episodic (short-term) memory scoped to a session. Omit to store directly as a long-term semantic memory.",
+          "default": ""
+        },
+        "memory_type": {
+          "type": "str",
+          "description": "A free label you invent to categorise this memory (e.g. 'user_preference', 'factual', 'instruction', 'entity_profile', 'task_context'). You can introduce new types at any time — the system adapts. Used as the shard routing key.",
+          "default": "general",
+          "example_usage": ["user_preference", "factual", "instruction", "entity_profile", "task_context", "episodic_event"]
+        },
+        "importance": {
+          "type": "float",
+          "description": "Importance weight from 0.0 (ignore soon) to 1.0 (never forget). Controls decay priority and recall ranking.",
+          "default": 0.5,
+          "constraints": "ge=0, le=1"
+        },
+        "decay_rate": {
+          "type": "float",
+          "description": "How quickly importance decays per day when the memory is not accessed. 0 = no decay, 0.01 = slow decay, 0.1 = fast decay.",
+          "default": 0.01,
+          "constraints": "ge=0, le=1"
+        },
+        "tags": {
+          "type": "list",
+          "description": "Free-form string tags for filtering during recall (e.g. ['verified', 'user-stated', 'inferred']).",
+          "default": []
+        },
+        "entities": {
+          "type": "list",
+          "description": "Named things this memory is about — people, projects, tools, concepts (e.g. ['Chris', 'GoMCP', 'Python']). These become queryable cluster keys: any future recall with entities=['GoMCP'] returns every memory tagged with GoMCP, regardless of memory_type or semantic distance. This is the implicit relationship graph — shared entities link memories without explicit edges. Always tag the key proper nouns this memory references so they form a retrievable cluster.",
+          "default": []
+        },
+        "related_docs": {
+          "type": "list",
+          "item_type": "object",
+          "description": "Optional lightweight links to other memory IDs you already know (e.g. from a prior recall). Each entry is an object with 'id' (memory _id string) and 'relation' (a label like 'supersedes', 'supports', 'extends'). This is opportunistic — only supply when you have IDs from a recent recall. Entity co-occurrence handles implicit linking otherwise.",
+          "default": [],
+          "example_usage": [
+            "[{\"id\": \"683df1a...\", \"relation\": \"extends\"}]"
+          ]
+        },
+        "payload": {
+          "type": "dict",
+          "description": "Optional structured data you want to store alongside the content. Shape is entirely up to you — evolve it freely. Stored as-is in MongoDB.",
+          "default": {}
+        },
+        "schema_version": {
+          "type": "str",
+          "description": "Optional schema version label for the payload format. Pair with memory_schema_declare to maintain an auditable type lineage.",
+          "default": ""
+        },
+        "sources": {
+          "type": "list",
+          "description": "Optional list of source references (URLs, document IDs, tool names) that contributed to this memory.",
+          "default": []
+        }
+      }
+    },
+
+    "memory_recall": {
+      "handler": "memory_recall",
+      "collection": "managed",
+      "scope_required": "",
+      "description": "Recall memories by semantic similarity. Searches both Atlas vector index and TQ compressed shards, then merges and re-ranks by similarity + importance + recency. Graph-linked neighbors are automatically fetched (one hop). When memory_types is set, only those shards are scanned; when omitted, all agent shards are scanned. Results include both user-specific and shared agent-wide memories when username is provided.",
+      "required": ["query"],
+      "parameters": {
+        "query": {
+          "type": "str",
+          "description": "Natural-language query to search memories with."
+        },
+        "username": {
+          "type": "str",
+          "description": "Filter recall to this user's memories. When set, returns both user-specific memories AND shared agent-wide memories. When omitted, falls back to token agent name (safety net). Pass \"_\" to explicitly query only agent-wide memories (no username filter).",
+          "default": ""
+        },
+        "session_id": {
+          "type": "str",
+          "description": "Restrict recall to a specific session (episodic). Omit to search across all scopes.",
+          "default": ""
+        },
+        "memory_types": {
+          "type": "list",
+          "description": "Filter to only these memory_type labels (exact match). Omit to search all types.",
+          "default": []
+        },
+        "scope": {
+          "type": "str",
+          "description": "Which collection to search: 'episodic' (session-scoped), 'semantic' (promoted long-term), or 'all' (both).",
+          "default": "all",
+          "example_usage": ["episodic", "semantic", "all"]
+        },
+        "limit": {
+          "type": "int",
+          "description": "Maximum memories to return after merge and re-rank.",
+          "default": 10,
+          "constraints": "ge=1, le=100"
+        },
+        "num_candidates": {
+          "type": "int",
+          "description": "Atlas vector search candidate pool size before filtering. Higher = better recall, slower.",
+          "default": 150,
+          "constraints": "ge=10, le=1000"
+        },
+        "importance_threshold": {
+          "type": "float",
+          "description": "Only return memories with importance >= this value.",
+          "default": 0.0,
+          "constraints": "ge=0, le=1"
+        },
+        "tags": {
+          "type": "list",
+          "description": "Filter results to memories that contain ALL of these tags.",
+          "default": []
+        },
+        "entities": {
+          "type": "list",
+          "description": "Filter results to memories that reference ANY of these entities. Entities act as an implicit relationship graph — querying entities=['GoMCP'] returns all memories about GoMCP regardless of memory_type, giving you the full cluster of related context. Combine with a semantic query for precise, fast recall.",
+          "default": []
+        },
+        "strategy_id": {
+          "type": "str",
+          "description": "Apply a named retrieval strategy's pipeline_template on top of the vector search results. First call memory_strategy_recall to find a suitable strategy_id, then pass it here.",
+          "default": ""
+        }
+      }
+    },
+
+    "memory_list_sessions": {
+      "handler": "memory_list_sessions",
+      "collection": "managed",
+      "scope_required": "",
+      "description": "List recent sessions for a user. Returns session markers (memory_type starting with 'session:') sorted newest-first, deduplicated by session_id. Use this to find a previous session to resume — pick the session_id from the results and pass it on subsequent intake/recall calls.",
+      "required": [],
+      "parameters": {
+        "username": {
+          "type": "str",
+          "description": "Filter to sessions for this user. Omit to auto-scope to token agent name. Pass \"_\" to list all sessions across all users for this agent.",
+          "default": ""
+        },
+        "limit": {
+          "type": "int",
+          "description": "Maximum sessions to return.",
+          "default": 10,
+          "constraints": "ge=1, le=50"
+        }
+      }
+    },
+
+    "memory_strategy_store": {
+      "handler": "memory_strategy_store",
+      "collection": "managed",
+      "scope_required": "write",
+      "description": "Store a retrieval strategy as a vector-searchable document. A strategy is a named pattern for how to recall memories — it can include a MongoDB aggregation pipeline_template with {{param}} placeholders, shard routing hints, or filter expressions. The name is stored as a top-level strategy_key field for exact lookup. Strategies are recalled by name (exact), by natural-language query (vector search), by tags (full-text), or listed by popularity when no parameters are given. Strategies teach the LLM *how* to remember, not just *what*.",
+      "required": ["name", "description"],
+      "parameters": {
+        "name": {
+          "type": "str",
+          "description": "Unique, human-readable name for this strategy (e.g. 'high_importance_facts', 'recent_user_preferences')."
+        },
+        "description": {
+          "type": "str",
+          "description": "Natural-language description of what this strategy retrieves. This is what gets embedded — be descriptive so future similarity search finds it correctly."
+        },
+        "pipeline_template": {
+          "type": "dict",
+          "description": "Optional MongoDB aggregation pipeline as a JSON object with {{param}} placeholders. Applied after vector search results are fetched. Keys: 'stages' (array of pipeline stage objects), 'params' (dict of param descriptions).",
+          "default": {}
+        },
+        "shard_keys": {
+          "type": "list",
+          "description": "Shard keys this strategy should route to (e.g. ['factual|agent:{{agent_id}}']). Used by memory_recall to pick the right shards automatically.",
+          "default": []
+        },
+        "filter_template": {
+          "type": "dict",
+          "description": "Optional MongoDB filter document with {{param}} placeholders applied at recall time.",
+          "default": {}
+        },
+        "tags": {
+          "type": "list",
+          "description": "Tags to associate with this strategy for coarse filtering.",
+          "default": []
+        },
+        "metadata_requirements": {
+          "type": "list",
+          "description": "List of memory payload fields this strategy requires to function (informational — helps you check feasibility before applying).",
+          "default": []
+        }
+      }
+    },
+
+    "memory_strategy_recall": {
+      "handler": "memory_strategy_recall",
+      "collection": "managed",
+      "scope_required": "",
+      "description": "Find retrieval strategies. Routes based on which parameters are supplied — call with the most specific option available:\n\n• name provided → exact lookup by strategy_key (fastest, use when you know the name).\n• query provided → vector search ranked by semantic similarity + optional tag overlap boost. Pass tags alongside query to re-rank results.\n• tags only, no query → Atlas full-text search on tag values against content and tags fields, filtered to memory_type='strategy'. Good for keyword-style discovery.\n• nothing provided → list all strategies sorted by hit_count desc then newest first. Use to browse available strategies.\n\nThe returned strategy_id can be passed directly to memory_recall's strategy_id parameter.",
+      "required": [],
+      "parameters": {
+        "name": {
+          "type": "str",
+          "description": "Exact strategy_key to look up. Returns a single result. Takes priority over query and tags when provided.",
+          "default": ""
+        },
+        "query": {
+          "type": "str",
+          "description": "Natural-language description of the retrieval you want to perform. Triggers vector search. Ignored when name is provided.",
+          "default": ""
+        },
+        "limit": {
+          "type": "int",
+          "description": "Maximum number of strategies to return.",
+          "default": 3,
+          "constraints": "ge=1, le=20"
+        },
+        "tags": {
+          "type": "list",
+          "description": "Tags to filter or search by. When query is also set, used as a re-ranking boost. When query is absent, triggers full-text search on tag values.",
+          "default": []
+        }
+      }
+    },
+
+    "memory_query": {
+      "handler": "memory_query",
+      "collection": "managed",
+      "scope_required": "",
+      "description": "Deterministic field-based lookup — no embedding required. Use this when you know memory IDs directly, or need to filter by exact field values. Common uses: list all tasks with payload.status='pending' (filter: {memory_type:'task', 'payload.status':'pending'}), fetch a schema definition (filter: {memory_type:'schema', 'payload.type_name':'task'}), look up a task index (filter: {memory_type:'task:index'}), or fetch specific memories by id. Complements memory_recall (semantic/vector search) for operational queries like task lists, status checks, and ordered result sets. Always scoped to the calling agent — cannot access other agents' memories.",
+      "required": [],
+      "parameters": {
+        "ids": {
+          "type": "list",
+          "description": "List of memory _id strings to fetch directly. Takes priority over filter when both are supplied.",
+          "default": []
+        },
+        "filter": {
+          "type": "dict",
+          "description": "Equality filter map. Supported top-level fields: memory_type, session_id, username, importance, schema_version, tags, entities. Use payload.<field> dot-notation for payload subfields (e.g. {\"payload.status\": \"pending\"}). For tags/entities, pass a single string value — MongoDB matches arrays containing that value. Only primitive values (string, number, boolean) are accepted — no MongoDB operators.",
+          "default": {}
+        },
+        "username": {
+          "type": "str",
+          "description": "Scope results to this user's memories.",
+          "default": ""
+        },
+        "scope": {
+          "type": "str",
+          "description": "Which collection to query: 'episodic', 'semantic', or 'all'.",
+          "default": "all",
+          "example_usage": ["episodic", "semantic", "all"]
+        },
+        "sort_by": {
+          "type": "str",
+          "description": "Field to sort results by.",
+          "default": "created_at",
+          "example_usage": ["created_at", "importance", "last_accessed", "access_count"]
+        },
+        "sort_dir": {
+          "type": "str",
+          "description": "Sort direction: 'asc' or 'desc'.",
+          "default": "desc"
+        },
+        "limit": {
+          "type": "int",
+          "description": "Maximum number of results to return.",
+          "default": 20,
+          "constraints": "ge=1, le=200"
+        }
+      }
+    },
+
+    "memory_reflect": {
+      "handler": "memory_reflect",
+      "collection": "managed",
+      "scope_required": "write",
+      "description": "Curate and mutate existing memories. Always pass memory_ids (list of _id strings) unless the operation is rebuild_shard. Valid operations and their REQUIRED parameters:\n\n• promote — memory_ids: move episodic→semantic (long-term). By default session_id is cleared (agent-wide). Set keep_session:true to preserve session_id so the memory stays workspace-scoped in semantic (e.g. for GoMCP project tasks). Example: {operation:'promote', memory_ids:['abc123'], keep_session:true}\n• demote — memory_ids: mark semantic memories as non-promoted. Example: {operation:'demote', memory_ids:['abc123']}\n• tag — memory_ids + new_tags: add tags without replacing existing ones. Example: {operation:'tag', memory_ids:['abc123'], new_tags:['important','reviewed']}\n• expire — memory_ids + expires_at (RFC3339 string): schedule memories for expiry. Example: {operation:'expire', memory_ids:['abc123'], expires_at:'2026-07-01T00:00:00Z'}\n• adjust_importance — memory_ids + importance (0.0–1.0): change importance score. Example: {operation:'adjust_importance', memory_ids:['abc123'], importance:0.9}\n• set_decay — memory_ids + decay_rate (≥0): 0=permanent, 0.001=slow, 0.01=default, 0.1=fast. Example: {operation:'set_decay', memory_ids:['abc123'], decay_rate:0}\n• patch_payload — memory_ids + patch_payload (dict): atomically update specific payload fields using dot-notation $set (preserves all other fields). Example: {operation:'patch_payload', memory_ids:['abc123'], patch_payload:{'status':'done','notes':'completed step 3'}}\n• merge — memory_ids + merge_content + optional merge_payload + optional memory_type: consolidate multiple memories into one new semantic memory, then delete the originals. Example: {operation:'merge', memory_ids:['a','b'], merge_content:'Combined summary', memory_type:'fact'}\n• delete — memory_ids: permanently delete memories. Example: {operation:'delete', memory_ids:['abc123']}\n• rebuild_shard — memory_type: recompress the TQ shard for that memory_type after bulk changes. Your agent_id is resolved from your token automatically. Example: {operation:'rebuild_shard', memory_type:'task'}\n\nDO NOT call this tool to 'reflect on' or 'think about' memories — it only performs the mutations above.",
+      "required": ["operation"],
+      "parameters": {
+        "operation": {
+          "type": "str",
+          "description": "Curation operation to perform.",
+          "example_usage": ["promote", "demote", "tag", "expire", "merge", "delete", "adjust_importance", "set_decay", "rebuild_shard", "patch_payload"]
+        },
+        "username": {
+          "type": "str",
+          "description": "The user whose memories are being curated. Pass this so reflect operations are scoped correctly.",
+          "default": ""
+        },
+        "memory_ids": {
+          "type": "list",
+          "description": "List of memory _id strings to act on. Required for all operations except rebuild_shard.",
+          "default": []
+        },
+        "merge_content": {
+          "type": "str",
+          "description": "For 'merge': the synthesised content string that replaces all memory_ids. You write this after reading the memories to be merged.",
+          "default": ""
+        },
+        "merge_payload": {
+          "type": "dict",
+          "description": "For 'merge': the merged structured payload to store with the new memory.",
+          "default": {}
+        },
+        "patch_payload": {
+          "type": "dict",
+          "description": "For 'patch_payload': a flat map of payload field names to new values. Uses MongoDB dot-notation $set — only the specified fields are updated, all other payload fields are preserved. E.g. {\"status\": \"done\", \"last_step\": \"deployed\"} updates just those two fields atomically.",
+          "default": {}
+        },
+        "new_tags": {
+          "type": "list",
+          "description": "For 'tag': tags to add to all memory_ids (additive, does not replace existing tags).",
+          "default": []
+        },
+        "importance": {
+          "type": "float",
+          "description": "For 'adjust_importance': new importance score to set on all memory_ids.",
+          "default": 0.5,
+          "constraints": "ge=0, le=1"
+        },
+        "decay_rate": {
+          "type": "float",
+          "description": "For 'set_decay': new decay rate to apply to all memory_ids. 0 = permanent (never fades), 0.001 = very slow (shared team patterns), 0.01 = slow, 0.1 = fast. Use 0 when a user says 'keep this forever'.",
+          "default": 0.01,
+          "constraints": "ge=0"
+        },
+        "expires_at": {
+          "type": "str",
+          "description": "For 'expire': ISO 8601 datetime string after which these memories should be excluded from recall (e.g. '2026-06-01T00:00:00Z').",
+          "default": ""
+        },
+        "memory_type": {
+          "type": "str",
+          "description": "For 'rebuild_shard': the memory_type label of the shard to recompress and rewrite. Your agent_id is resolved from your token automatically. Run this after bulk promote/demote/delete operations on a category. Also used by 'merge' as the memory_type of the resulting merged memory.",
+          "default": "general"
+        },
+        "keep_session": {
+          "type": "bool",
+          "description": "For 'promote': when true, the memory's session_id is preserved in memory_semantic rather than cleared. Use this for workspace-scoped memories (e.g. project tasks, GoMCP notes) that should live long-term but remain queryable by session_id. When false (default), promote makes the memory agent-wide with no session scope.",
+          "default": false
+        }
+      }
+    },
+
+    "memory_schema_declare": {
+      "handler": "memory_schema_declare",
+      "collection": "managed",
+      "scope_required": "write",
+      "description": "Declare or update a schema for a memory_type's payload field. Schemas are stored as memory_type 'schema' with payload.type_name set to the type name, in memory_semantic with decay_rate=0 (never expire). Retrieve them deterministically with memory_query filter {memory_type:'schema', 'payload.type_name':'task'} — no embedding needed. Schemas ARE enforced at write time: if schema_version is set on memory_intake, the payload is checked against declared required fields and any violations are returned as schema_warnings in the intake result (the write still succeeds). Agents should read schemas before intake and set schema_version to trace which schema version shaped the payload. Each declaration is versioned; old versions are preserved for lineage. Update schemas (bump version) when new fields prove consistently useful or unused fields add noise. Built-in task schemas: 'task' and 'step:execution' — declare these on first use if not already present.",
+      "required": ["type_name", "version", "fields"],
+      "parameters": {
+        "type_name": {
+          "type": "str",
+          "description": "The memory_type label this schema describes (must match the memory_type values used in memory_intake)."
+        },
+        "version": {
+          "type": "str",
+          "description": "Schema version string (e.g. '1.0', '2.1', '2026-04-12'). A new declaration with the same type_name+version overwrites; a new version is appended to history.",
+          "default": "1.0"
+        },
+        "fields": {
+          "type": "dict",
+          "description": "Map of field_name → {type: str, description: str, required: bool}. Describes the expected shape of the payload object for this memory_type.",
+          "example_usage": ["{\"preference_key\": {\"type\": \"string\", \"description\": \"What the preference is about\", \"required\": true}}"]
+        },
+        "description": {
+          "type": "str",
+          "description": "Human/LLM-readable description of what this memory_type represents and when to use it.",
+          "default": ""
+        }
+      }
+    }
+
+  }
+}

@@ -1,0 +1,121 @@
+{
+  "_comment": "Atlas Vector Search index definitions. Create these in the Atlas UI under Search Indexes for each collection. The 'dims' value must match your embedding model (1024 for VoyageAI voyage-4/voyage-4-lite). dotProduct similarity is correct for normalized embeddings; swap for cosine if your embedder does not normalize output.",
+
+  "indexes": [
+
+    {
+      "_target_collection": "mcp_config.memory_semantic",
+      "index_name": "memory_semantic_vector_index",
+      "type": "vectorSearch",
+      "definition": {
+        "fields": [
+          {
+            "type": "vector",
+            "path": "embedding",
+            "numDimensions": 1024,
+            "similarity": "dotProduct"
+          },
+          { "type": "filter", "path": "agent_id" },
+          { "type": "filter", "path": "username" },
+          { "type": "filter", "path": "memory_type" },
+          { "type": "filter", "path": "tags" },
+          { "type": "filter", "path": "entities" },
+          { "type": "filter", "path": "session_id" },
+          { "type": "filter", "path": "is_isolated" }
+        ]
+      }
+    },
+
+    {
+      "_target_collection": "mcp_config.memory_episodic",
+      "index_name": "memory_episodic_vector_index",
+      "type": "vectorSearch",
+      "definition": {
+        "fields": [
+          {
+            "type": "vector",
+            "path": "embedding",
+            "numDimensions": 1024,
+            "similarity": "dotProduct"
+          },
+          { "type": "filter", "path": "agent_id" },
+          { "type": "filter", "path": "username" },
+          { "type": "filter", "path": "session_id" },
+          { "type": "filter", "path": "memory_type" },
+          { "type": "filter", "path": "tags" },
+          { "type": "filter", "path": "entities" },
+          { "type": "filter", "path": "importance" },
+          { "type": "filter", "path": "expires_at" },
+          { "type": "filter", "path": "is_isolated" }
+        ]
+      }
+    },
+
+    {
+      "_comment": "Standard index on index_shards for fast shard_key lookup (no Atlas vector search needed here — this is the TQ local scan path)",
+      "_target_collection": "mcp_config.memory_index_shards",
+      "index_name": "memory_index_shards_key",
+      "type": "search",
+      "definition": {
+        "mappings": {
+          "dynamic": false,
+          "fields": {
+            "shard_key": { "type": "string" },
+            "agent_id":  { "type": "string" },
+            "memory_type": { "type": "string" }
+          }
+        }
+      }
+    },
+
+    {
+      "_comment": "Full-text search index on memory_semantic covering content and tags. Used for strategy/schema keyword discovery and BM25 ranking alongside vector search. Create in Atlas UI under Search Indexes (type: Search, not Vector Search).",
+      "_target_collection": "mcp_config.memory_semantic",
+      "index_name": "memory_semantic_fulltext_index",
+      "type": "search",
+      "definition": {
+        "mappings": {
+          "dynamic": false,
+          "fields": {
+            "content": {
+              "type": "string",
+              "analyzer": "lucene.english"
+            },
+            "tags": {
+              "type": "string",
+              "analyzer": "lucene.keyword"
+            },
+            "memory_type": {
+              "type": "string",
+              "analyzer": "lucene.keyword"
+            },
+            "agent_id": {
+              "type": "string",
+              "analyzer": "lucene.keyword"
+            },
+            "payload.strategy_key": {
+              "type": "string",
+              "analyzer": "lucene.keyword"
+            },
+            "payload.type_name": {
+              "type": "string",
+              "analyzer": "lucene.keyword"
+            }
+          }
+        }
+      }
+    }
+
+  ],
+
+  "suggested_regular_indexes": [
+    { "collection": "mcp_config.memory_episodic",   "keys": { "agent_id": 1, "session_id": 1, "memory_type": 1, "expires_at": 1 } },
+    { "collection": "mcp_config.memory_episodic",   "keys": { "agent_id": 1, "importance": -1 } },
+    { "collection": "mcp_config.memory_semantic",   "keys": { "agent_id": 1, "memory_type": 1, "expires_at": 1 } },
+    { "collection": "mcp_config.memory_semantic",   "keys": { "agent_id": 1, "importance": -1, "last_accessed": -1 } },
+    { "collection": "mcp_config.memory_semantic",   "keys": { "entities": 1, "agent_id": 1 } },
+    { "collection": "mcp_config.memory_episodic",   "keys": { "entities": 1, "agent_id": 1 } },
+    { "collection": "mcp_config.memory_index_shards", "keys": { "shard_key": 1 }, "options": { "unique": true } },
+    { "collection": "mcp_config.memory_index_shards", "keys": { "agent_id": 1 } }
+  ]
+}

@@ -1,0 +1,67 @@
+{
+    "family": "mcp-memory",
+    "taskRoleArn": "arn:aws:iam::YOUR_ACCOUNT_ID:role/ecsTaskExecutionRole",
+    "executionRoleArn": "arn:aws:iam::YOUR_ACCOUNT_ID:role/ecsTaskExecutionRole",
+    "networkMode": "awsvpc",
+    "requiresCompatibilities": ["FARGATE"],
+    "cpu": "512",
+    "memory": "1024",
+    "runtimePlatform": {
+        "cpuArchitecture": "X86_64",
+        "operatingSystemFamily": "LINUX"
+    },
+    "volumes": [],
+    "placementConstraints": [],
+    "containerDefinitions": [
+        {
+            "name": "mcp-memory",
+            "image": "YOUR_ACCOUNT_ID.dkr.ecr.YOUR_REGION.amazonaws.com/YOUR_ECR_REPO:latest",
+            "cpu": 0,
+            "essential": true,
+            "portMappings": [
+                {
+                    "name": "mcp",
+                    "containerPort": 8000,
+                    "hostPort": 8000,
+                    "protocol": "tcp",
+                    "appProtocol": "http"
+                }
+            ],
+            "environment": [
+                { "name": "IS_LOCAL",             "value": "false" },
+                { "name": "MONGO_CREDS",           "value": "YOUR_SECRETS_MANAGER_PATH" },
+                { "name": "EMBED_PROVIDER",        "value": "voyageai" },
+                { "name": "VOYAGEAI_QUERY_MODEL",  "value": "voyage-4-lite" },
+                { "name": "VOYAGEAI_DOC_MODEL",    "value": "voyage-4" },
+                { "name": "VOYAGEAI_DIMS",         "value": "1024" },
+                { "name": "AUTO_CREATE_INDEXES",   "value": "false" }
+            ],
+            "mountPoints": [],
+            "volumesFrom": [],
+            "logConfiguration": {
+                "logDriver": "awslogs",
+                "options": {
+                    "awslogs-group": "/ecs/mcp-memory",
+                    "mode": "non-blocking",
+                    "awslogs-create-group": "true",
+                    "max-buffer-size": "25m",
+                    "awslogs-region": "YOUR_REGION",
+                    "awslogs-stream-prefix": "ecs"
+                }
+            },
+            "healthCheck": {
+                "command": [
+                    "CMD-SHELL",
+                    "curl -f http://localhost:8000/health || exit 1"
+                ],
+                "interval": 30,
+                "timeout": 5,
+                "retries": 3,
+                "startPeriod": 15
+            },
+            "systemControls": []
+        }
+    ],
+    "tags": [
+    ]
+}

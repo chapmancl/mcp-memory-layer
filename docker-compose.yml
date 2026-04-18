@@ -1,0 +1,33 @@
+services:
+  gomongomcp:
+    build:
+      context: .
+      dockerfile: Dockerfile.local
+      args:
+        VERSION: ${VERSION:-local}
+    image: go-mongo-mcp
+    container_name: go-mongo-mcp
+    ports:
+      - "8000:8000"
+    environment:
+      - MCP_TOOL_NAME=${MCP_TOOL_NAME:-AirbnbSearch}
+      - IS_LOCAL=${IS_LOCAL:-true}
+      - MONGO_URL=${MONGO_URL}
+      - MONGO_USERNAME=${MONGO_USERNAME}
+      - MONGO_PASSWORD=${MONGO_PASSWORD}      
+      - SERVER_PORT=8000
+      - EMBED_PROVIDER=${EMBED_PROVIDER:-voyageai}
+      - VOYAGEAI_QUERY_MODEL=${VOYAGEAI_QUERY_MODEL:-voyage-4-lite}
+      - VOYAGEAI_DOC_MODEL=${VOYAGEAI_DOC_MODEL:-voyage-4}
+      - VOYAGEAI_DIMS=${VOYAGEAI_DIMS:-1024}
+      - AUTO_CREATE_INDEXES=${AUTO_CREATE_INDEXES:-false}
+    env_file:
+      - path: .env
+        required: false
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

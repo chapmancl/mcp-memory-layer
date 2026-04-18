@@ -1,0 +1,22 @@
+{
+  "_comment": "Seed document for mcp_config.memory_index_shards. One document per (memory_type, agent_id) pair. The compressed_posting_list field is BinData populated at runtime by memory_intake and memory_reflect rebuild_shard — this seed doc just establishes the shard with an empty posting list. Create one per memory_type you expect to use per agent.",
+  "shard_key": "general|agent:AGENT_ID_HERE",
+  "memory_type": "general",
+  "agent_id": "agent:AGENT_ID_HERE",
+  "tq_config_id": { "$comment": "Replace with the _id of the turboquant_config document after inserting it" },
+  "centroid": [],
+  "compressed_posting_list": { "$binary": { "base64": "", "subType": "00" } },
+  "member_ids": [],
+  "member_count": 0,
+  "tags": [],
+  "created_at": { "$date": "2026-04-12T00:00:00Z" },
+  "updated_at": { "$date": "2026-04-12T00:00:00Z" },
+  "_notes": {
+    "shard_key": "Routing key format: '{memory_type}|{agent_id}'. Must be globally unique. The LLM uses exactly this string in memory_shard_scan's shard_key parameter.",
+    "centroid": "float32 array, same dims as embeddings. The geometric centroid of all member vectors (full precision). Used for coarse ANN routing when scanning multiple shards. Populated by the shard rebuild operation.",
+    "compressed_posting_list": "BinData containing TQ-compressed vectors for all member_ids, in the same order as member_ids. Format: concatenated 3-bit-per-dim encoded vectors packed into bytes. Populated and refreshed by memory_reflect rebuild_shard.",
+    "member_ids": "Ordered list of ObjectId back-pointers into mcp_config.memory_episodic or mcp_config.memory_semantic. Same order as rows in compressed_posting_list.",
+    "atlas_index_name": "memory_semantic_vector_index",
+    "suggested_shard_types": ["general", "user_preference", "factual", "instruction", "entity_profile", "task_context", "episodic_event", "strategy_outcome"]
+  }
+}

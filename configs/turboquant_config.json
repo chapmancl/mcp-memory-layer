@@ -1,0 +1,16 @@
+{
+  "_comment": "Insert into memory.turboquant_config. One active document per deployment. All containers load this on startup and reconstruct the identical SRHT rotation matrix deterministically from seed + dims alone — no matrix bytes are stored.",
+  "seed": 3157492068341729485,
+  "dims": 1024,
+  "padded_dims": 1024,
+  "bits_per_dim": 3,
+  "active": true,
+  "created_at": { "$date": "2026-04-12T00:00:00Z" },
+  "_notes": {
+    "seed": "int64 random seed. Change ONLY if you retrain embeddings with a new model. Changing seed invalidates all existing tq_compressed bytes.",
+    "dims": "Must match your embedding model output dimension. Titan v2 = 1024, OpenAI text-embedding-3-large = 3072, nomic-embed-text = 768.",
+    "padded_dims": "SRHT requires power-of-2. If dims is not power-of-2, pad to next power-of-2 here (e.g. 768 → 1024). Slice back to dims after decode.",
+    "bits_per_dim": "3 = ~10x compression vs float32. Space per vector = ceil(dims * bits_per_dim / 8) bytes. 1024 dims * 3 bits = 384 bytes/vector vs 4096 bytes float32.",
+    "storage_math": "At 3 bits/dim, 1024 dims: 384 bytes/vector. MongoDB 16MB doc limit → ~41,000 vectors per index_shard document."
+  }
+}
