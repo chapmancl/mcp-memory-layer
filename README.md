@@ -1,6 +1,6 @@
-# GoMCP
+# mcp-memory-layer
 
-GoMCP is a Go server that gives LLM agents durable, searchable memory backed by MongoDB.
+mcp-memory-layer is a Go MCP server that gives LLM agents durable, searchable memory backed by MongoDB.
 It exposes memory tools over both **MCP** (Model Context Protocol) and **REST**, so any agent
 framework — Claude Desktop, VS Code Copilot, Bedrock AgentCore, LangChain, CrewAI — can use the
 same persistent memory layer without changes to the server.
