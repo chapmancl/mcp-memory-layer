@@ -13,7 +13,7 @@ any schema migration, new collection, or server extension. The agent is the appl
 layer. The memory system is the indexed, semantically-searchable store.
 
 The patterns in this document describe **composable building blocks** that can be combined
-into novel structures. The [TaskQueue agent]([examples/agents/task-queue.agent.md]) is used as a
+into novel structures. The [TaskQueue agent](examples/agents/task-queue.agent.md) is used as a
 worked example throughout because it exercises all five patterns simultaneously and its
 design decisions are well-motivated. But the patterns themselves are general — take the
 pieces you need and compose them for your own domain.
